@@ -74,7 +74,7 @@
 		{
 			await click(t.ind());
 			await waitFor('the popup to open', () => t.ind().menu.isOpen);
-			await shot('popup-empty', 'Popup without feeds: logo, RSS Feed title, empty status line, ⋮ button. No badge, no failed pill.');
+			await shot('popup-empty', 'Popup without feeds: logo, RSS Feed title, empty status line, ⋮ button. No badge, no failed pill. Below the header a large RSS icon, "No feeds yet", a short hint and an "Add feeds" button in the accent colour.');
 		});
 
 		await step('00-12', 'Escape key closes the popup', async () =>
@@ -1047,10 +1047,17 @@
 			same(t.store().totalUnread, 0, 'unread articles');
 			check(!t.ind()._iconLabel.visible, 'the unread dot is still visible');
 			check(!t.header()._failedPill.visible, 'the failed pill is still visible');
+			check(t.ind()._emptyState.visible, 'the empty state is hidden');
 			await t.openPopup();
 			await sleep(300);
-			await shot('empty', 'Popup with no feeds: only the header, no badge, no failed pill, no groups.');
+			await shot('empty', 'Popup with no feeds: the header without badge and failed pill, below it the empty state with a large RSS icon, "No feeds yet", a short hint wrapped and centred, and an "Add feeds" button. No groups.');
 			await t.closePopup();
+		});
+
+		await step('13-01a', 'Adding the first feed hides the empty state', async () =>
+		{
+			await t.setFeeds(['rss2']);
+			check(!t.ind()._emptyState.visible, 'the empty state is still visible');
 		});
 	};
 

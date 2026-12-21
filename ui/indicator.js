@@ -32,6 +32,7 @@ import * as Misc from '../misc.js';
 import { ArticleActionRunner } from './articleActionRunner.js';
 import { ScrollSection } from './scrollSection.js';
 import { RssHeader } from './header.js';
+import { RssEmptyState } from './emptyState.js';
 import { ClassicFeedGroup } from './classic/feedGroup.js';
 import { ClassicStarredGroup } from './classic/starredGroup.js';
 import { MinimalSection } from './minimal/section.js';
@@ -153,9 +154,12 @@ class RssIndicator extends PanelMenu.Button
 			onUnstarAll : () => this._onUnstarAll(),
 			onActivateConfirm : (b) => this._activateConfirm(b),
 			onOpenSettings : () => this._onSettingsBtnClicked(),
-			onOpenSources : () => this._onFailedPillClicked(),
+			onOpenSources : () => this._onOpenSources(),
 		});
 		this.menu.addMenuItem(this._header);
+
+		this._emptyState = new RssEmptyState(() => this._onOpenSources());
+		this.menu.addMenuItem(this._emptyState);
 
 		let maxHeight = settings.get_int(GSKeys.MAX_HEIGHT);
 		this._feedsSection = new ScrollSection(this._generatePopupMenuCSS(maxHeight));
@@ -207,6 +211,7 @@ class RssIndicator extends PanelMenu.Button
 
 		this._updateUnreadCountLabel(store.totalUnread);
 		this._updateFailedCount();
+		this._updateEmptyState();
 	}
 
 	_applyLayout()
@@ -258,6 +263,7 @@ class RssIndicator extends PanelMenu.Button
 
 		this._reorderClassicSection();
 		this._minimal.markDirty();
+		this._updateEmptyState();
 	}
 
 	_removeGroup(source)
@@ -277,6 +283,7 @@ class RssIndicator extends PanelMenu.Button
 
 		this._minimal.markDirty();
 		this._updateFailedCount();
+		this._updateEmptyState();
 	}
 
 	markUpdating(total)
@@ -374,6 +381,11 @@ class RssIndicator extends PanelMenu.Button
 		this._header?.setFailedCount(show ? this._store.failedCount : 0);
 	}
 
+	_updateEmptyState()
+	{
+		this._emptyState.visible = this._store.getSources().length === 0;
+	}
+
 	_generatePopupMenuCSS(value)
 	{
 		return "max-height: " + value + "px;";
@@ -388,7 +400,7 @@ class RssIndicator extends PanelMenu.Button
 		this._extension.openPreferences();
 	}
 
-	_onFailedPillClicked()
+	_onOpenSources()
 	{
 		if (Misc.isScreenLocked())
 			return;

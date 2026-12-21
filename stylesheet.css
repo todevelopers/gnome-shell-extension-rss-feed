@@ -216,3 +216,23 @@
 	font-size: 11px;
 	opacity: 0.6;
 }
+
+.rss-empty-state-box {
+	spacing: 6px;
+	padding: 16px 24px 20px 24px;
+}
+
+.rss-empty-state-title {
+	font-size: 14px;
+	font-weight: bold;
+	margin-top: 4px;
+}
+
+.rss-empty-state-text {
+	font-size: 12px;
+	text-align: center;
+}
+
+.rss-empty-state-button {
+	margin-top: 10px;
+}

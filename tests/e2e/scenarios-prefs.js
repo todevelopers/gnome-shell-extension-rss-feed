@@ -54,6 +54,21 @@
 
 	t.scenarios.prefs = async () =>
 	{
+		await step('13-01b', 'The "Add feeds" button of the empty popup opens the preferences on the Sources page', async () =>
+		{
+			await t.setFeeds([]);
+			await t.openPopup();
+			check(t.ind()._emptyState.visible, 'the empty state is hidden');
+			let button = t.ind()._emptyState.get_last_child().get_last_child();
+			same(button.label, 'Add feeds', 'label of the last widget in the empty state');
+			await p.open(() => click(button));
+			check(!t.ind().menu.isOpen, 'the popup stayed open');
+			same(p.current(), 'Sources', 'selected page');
+			same(bool('prefs-open-sources'), false, 'the prefs-open-sources flag after the window used it');
+			await p.shot('from-empty-state', 'Preferences window opened by the "Add feeds" button: the Sources tab is selected and the list of sources is empty.');
+			await p.close();
+		}, 60000);
+
 		if (!await step('18-00', 'setup: two working feeds and a broken one', () => t.setup(['rss2', 'atom', '404']), 45000))
 			return;
 
@@ -709,7 +724,8 @@
 			await t.openPopup();
 			same(t.store().totalUnread, 0, 'unread articles');
 			check(!t.header()._badge.visible, 'the unread badge is still visible');
-			await t.shot('menu-empty', 'Popup without feed groups: only the header.');
+			check(t.ind()._emptyState.visible, 'the empty state is hidden');
+			await t.shot('menu-empty', 'Popup without feed groups: the header and below it the empty state with the "Add feeds" button.');
 			await t.closePopup();
 		});
 	};
