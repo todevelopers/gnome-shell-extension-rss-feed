@@ -11,6 +11,7 @@ THEMES="dark light"
 SCENARIOS="smoke lifecycle panel header classic minimal feeds starred dismiss notifications appearance prefs sources actions opml"
 SCENARIO_TIMEOUT=360
 RUN_TIMEOUT=500
+JOBS=1
 SESSION_PID=""
 FEEDS_PID=""
 
@@ -316,6 +317,7 @@ write_report() {
         echo "- Extension: $EXT_VERSION from $EXT_DIR"
         echo "- Themes: $THEMES, animations off, plain background"
         echo "- Scenarios: $SCENARIOS"
+        echo "- Sessions side by side: $JOBS"
         echo "- Steps: $(grep -c "$(printf '\tPASS\t')" "$OUT/results.tsv" || true) passed, $(grep -c "$(printf '\tFAIL\t')" "$OUT/results.tsv" || true) failed"
         echo
         echo "## Failed steps"
@@ -376,16 +378,58 @@ run_session() {
     [ -f "$PROFILE/session-done" ]
 }
 
+# a session in the background; its own feed server, temporary folder and output keep it apart from the session next to it
+# (the scenarios change the feed state and the driver reads the log back)
+run_worker() {
+    local status=0
+    TMP="$TMP/$1"
+    OUT="$OUT/sessions/$1"
+    THEME=$2
+    SCENARIO=$3
+    export THEME SCENARIO
+    # Ctrl+C reaches the worker and main() passes a TERM on as well, which must not cut the stop of the Shell short
+    trap 'exit 1' INT TERM
+    trap 'trap "" INT TERM; kill_session; kill "$FEEDS_PID" 2> /dev/null || true' EXIT
+    mkdir -p "$TMP" "$OUT"
+    : > "$OUT/results.tsv"
+
+    start_feeds
+    if ! run_session; then
+        say "$THEME $SCENARIO session did not run to the end"
+        status=1
+    fi
+    # services of the session can still be writing while they shut down
+    rm -rf "$PROFILE" 2> /dev/null || true
+    return "$status"
+}
+
+merge_session() {
+    local dir=$1 file
+    for file in results.tsv manifest.jsonl full.log; do
+        if [ -f "$dir/$file" ]; then
+            cat "$dir/$file" >> "$OUT/$file"
+            rm "$dir/$file"
+        fi
+    done
+    # screenshots and accessibility trees, their names already carry the theme
+    for file in "$dir"/*; do
+        [ ! -e "$file" ] || mv "$file" "$OUT/"
+    done
+}
+
 cleanup() {
-    kill_session
-    if [ -n "$FEEDS_PID" ]; then
-        kill "$FEEDS_PID" 2> /dev/null || true
+    local pids
+    pids=$(jobs -p)
+    if [ -n "$pids" ]; then
+        # shellcheck disable=SC2086
+        kill $pids 2> /dev/null || true
+        wait || true
     fi
     rm -rf "$TMP" 2> /dev/null || true
 }
 
 main() {
-    local cmd status=0
+    local cmd index theme scenario status=0 running=0 themes=() scenarios=()
 
     exec 3>&1
 
@@ -399,7 +443,12 @@ main() {
                 [ "$2" = both ] || THEMES=$2
                 shift 2
                 ;;
-            *) fail "unknown option $1 (use --only smoke,header and --theme dark|light|both)" ;;
+            --jobs)
+                [ "$2" -gt 0 ] 2> /dev/null || fail "--jobs takes the number of sessions to run side by side"
+                JOBS=$2
+                shift 2
+                ;;
+            *) fail "unknown option $1 (use --only smoke,header, --theme dark|light|both and --jobs 2)" ;;
         esac
     done
 
@@ -431,21 +480,35 @@ main() {
     say "$SHELL_VERSION on $DISTRO"
 
     fetch_harness
-    start_feeds
 
     export UUID INDICATOR OUT TMP SHELL_ARGS SHELL_MAJOR HARNESS HARNESS_SCRIPTS FEED_BASE SCENARIO_TIMEOUT
-    for THEME in $THEMES; do
-        for SCENARIO in $SCENARIOS; do
-            export THEME SCENARIO
-            # one broken session must not cost the report of all the others
-            if ! run_session; then
-                say "$THEME $SCENARIO session did not run to the end"
-                status=1
-            fi
-            # services of the session can still be writing while they shut down
-            rm -rf "$PROFILE" 2> /dev/null || true
+    for theme in $THEMES; do
+        for scenario in $SCENARIOS; do
+            themes+=("$theme")
+            scenarios+=("$scenario")
         done
     done
+
+    # the scenarios of the preferences window are the slowest and come last in SCENARIOS,
+    # so the sessions start from the end of the list and short ones fill the gaps at the end
+    for ((index = ${#themes[@]} - 1; index >= 0; index--)); do
+        if [ "$running" -ge "$JOBS" ]; then
+            wait -n || status=1
+            running=$((running - 1))
+        fi
+        run_worker "$index" "${themes[index]}" "${scenarios[index]}" &
+        running=$((running + 1))
+    done
+    while [ "$running" -gt 0 ]; do
+        wait -n || status=1
+        running=$((running - 1))
+    done
+
+    # the report keeps the order of the themes and scenarios, whatever order the sessions ended in
+    for ((index = 0; index < ${#themes[@]}; index++)); do
+        merge_session "$OUT/sessions/$index"
+    done
+    rm -rf "$OUT/sessions"
 
     if grep -q "$(printf '\tFAIL\t')" "$OUT/results.tsv"; then
         status=1

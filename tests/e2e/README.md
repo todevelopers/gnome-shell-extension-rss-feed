@@ -18,7 +18,7 @@ From a checkout the same script uses the files next to it instead of downloading
 bash scripts/run-tests.sh --only header,classic --theme dark
 ```
 
-`--only` takes scenario names separated by commas, `--theme` takes `dark`, `light` or `both`. A full run of both themes takes about a quarter of an hour.
+`--only` takes scenario names separated by commas, `--theme` takes `dark`, `light` or `both`. A full run of both themes takes about a quarter of an hour. `--jobs 2` runs two sessions side by side and about halves that; the report keeps the order of themes and scenarios. The workflow on GitHub runs both themes in one job this way.
 
 | Scenario | What it covers |
 | --- | --- |
@@ -60,7 +60,7 @@ The run writes `~/rss-feed-e2e/<date-time>/` and the same folder as `.tar.gz`; t
 
 ## Adding a scenario
 
-Add `t.scenarios.<name>` to `scenarios.js` and the name to `SCENARIOS` in `scripts/run-tests.sh`. Each scenario runs in its own Shell with a fresh profile and should start with `t.setup([...feed names])`. Inside, every check is a step:
+Add `t.scenarios.<name>` to `scenarios.js` and the name to `SCENARIOS` in `scripts/run-tests.sh`. Each scenario runs in its own Shell with a fresh profile and its own mock feed server, possibly next to another scenario, and should start with `t.setup([...feed names])`. Inside, every check is a step:
 
 ```js
 await step('14-07', 'text of the checklist item', async () =>
