@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { createHash } from 'crypto';
 import * as GSKeys from '../../gskeys.js';
 import { FeedRepository } from '../../data/feedRepository.js';
 import { FeedStore } from '../../data/feedStore.js';
 import { timeouts, runTimeouts, resetTimeouts, files, resetFiles } from '../gi/GLib.js';
+import Gio, { cancelledError } from '../gi/Gio.js';
 
 const UUID = 'rss-feed@test';
 const A = 'https://a.example/rss';
@@ -52,9 +53,41 @@ function setFeeds(settings, urls, config = {}) {
 	settings.values[GSKeys.RSS_FEEDS_SETTINGS] = JSON.stringify(config);
 }
 
+// keeps every async write in flight until the test settles it, a cancelled one then fails like GIO does
+function holdWrites() {
+	let writes = [];
+
+	vi.spyOn(Gio.File.prototype, 'replace_contents_bytes_async').mockImplementation(function (bytes, _etag, _backup, _flags, cancellable) {
+		return new Promise((resolve, reject) => {
+			writes.push({
+				cancellable,
+				fail: reject,
+				settle: () => {
+					if (cancellable.is_cancelled()) {
+						reject(cancelledError);
+						return;
+					}
+
+					files.set(this._path, new TextDecoder().decode(bytes.toArray()));
+					resolve([true, null]);
+				},
+			});
+		});
+	});
+
+	return writes;
+}
+
+// the lint config knows only the GJS globals, setTimeout is reached through globalThis
+const settled = () => new Promise(resolve => globalThis.setTimeout(resolve));
+
 beforeEach(() => {
 	resetTimeouts();
 	resetFiles();
+});
+
+afterEach(() => {
+	vi.restoreAllMocks();
 });
 
 describe('FeedRepository saving', () => {
@@ -121,6 +154,83 @@ describe('FeedRepository saving', () => {
 
 		source.markUnread(source.items[0]);
 		expect(timeouts.size).toBe(0);
+	});
+});
+
+describe('FeedRepository writes in flight', () => {
+	it('destroy writes a feed whose flush is still in flight and the late write does not undo it', async () => {
+		let { store, repository } = await setup();
+		let source = store.getSource(A);
+		source.merge(feed('a', 'b'), opts);
+		repository.flushItems();
+
+		let writes = holdWrites();
+		store.dismiss(source, source.items[0]);
+		repository.flushItems();
+		repository.destroy();
+
+		expect(writes[0].cancellable.is_cancelled()).toBe(true);
+		expect(readFile(A).items[0].dismissed).toBe(true);
+
+		writes[0].settle();
+		await settled();
+
+		expect(readFile(A).items[0].dismissed).toBe(true);
+	});
+
+	it('a newer write cancels the one still in flight for the same feed', async () => {
+		let { store, repository } = await setup();
+		let source = store.getSource(A);
+		let writes = holdWrites();
+
+		source.merge(feed('a'), opts);
+		repository.flushItems();
+		source.markUnread(source.items[0]);
+		repository.flushItems();
+
+		expect(writes.map(w => w.cancellable.is_cancelled())).toEqual([true, false]);
+	});
+
+	it('destroy does not write a feed again once its write has finished', async () => {
+		let { store, repository } = await setup();
+		let writes = holdWrites();
+
+		store.getSource(A).merge(feed('a'), opts);
+		repository.flushItems();
+		writes[0].settle();
+		await settled();
+
+		files.delete(pathOf(A));
+		repository.destroy();
+
+		expect(files.has(pathOf(A))).toBe(false);
+	});
+
+	it('does not warn about a cancelled write', async () => {
+		let { store, repository } = await setup();
+		let warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let writes = holdWrites();
+
+		store.getSource(A).merge(feed('a'), opts);
+		repository.flushItems();
+		repository.destroy();
+		writes[0].settle();
+		await settled();
+
+		expect(warn).not.toHaveBeenCalled();
+	});
+
+	it('warns about a write that failed', async () => {
+		let { store, repository } = await setup();
+		let warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+		let writes = holdWrites();
+
+		store.getSource(A).merge(feed('a'), opts);
+		repository.flushItems();
+		writes[0].fail({ message: 'No space left on device', matches: () => false });
+		await settled();
+
+		expect(warn).toHaveBeenCalledTimes(1);
 	});
 });
 

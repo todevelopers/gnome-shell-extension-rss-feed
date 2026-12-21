@@ -45,6 +45,7 @@ export class FeedRepository
 
 		this._store = null;
 		this._dirty = new Set();
+		this._writes = new Map();
 		this._legacy = new Set();
 		this._flushId = 0;
 	}
@@ -306,10 +307,24 @@ export class FeedRepository
 	{
 		let path = this._itemsPath(source.url);
 		let bytes = new GLib.Bytes(new TextEncoder().encode(this._serialize(source)));
+		let cancellable = new Gio.Cancellable();
+
+		// an older write still in flight must not land after this one
+		this._writes.get(source.url)?.cancel();
+		this._writes.set(source.url, cancellable);
 
 		Gio.File.new_for_path(path)
-			.replace_contents_bytes_async(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, null)
-			.catch(e => console.warn("[rss-feed] Writing '" + path + "' failed: " + e));
+			.replace_contents_bytes_async(bytes, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION, cancellable)
+			.catch(e =>
+			{
+				if (!e.matches(Gio.IOErrorEnum, Gio.IOErrorEnum.CANCELLED))
+					console.warn("[rss-feed] Writing '" + path + "' failed: " + e);
+			})
+			.finally(() =>
+			{
+				if (this._writes.get(source.url) === cancellable)
+					this._writes.delete(source.url);
+			});
 	}
 
 	// undefined is left out of the JSON, so the flags only take space where they are set
@@ -376,11 +391,15 @@ export class FeedRepository
 
 		if (this._store)
 		{
+			// cancelled before the files are written, so a write still in flight cannot put an older state back afterwards
+			for (let cancellable of this._writes.values())
+				cancellable.cancel();
+
 			// the final flush must be synchronous, an async write would not complete after disable
 			for (let source of [...this._store.getSources(), ...this._store.getArchived()])
 			{
 				source.disconnectObject(this);
-				if (this._dirty.has(source.url))
+				if (this._dirty.has(source.url) || this._writes.has(source.url))
 					GLib.file_set_contents(this._itemsPath(source.url), this._serialize(source));
 			}
 
@@ -388,6 +407,7 @@ export class FeedRepository
 		}
 
 		this._dirty.clear();
+		this._writes.clear();
 		this._legacy.clear();
 		this._store = null;
 		this._aSettings.destroy();
