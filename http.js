@@ -21,7 +21,8 @@
 
 import GLib from 'gi://GLib';
 
-export const USER_AGENT = 'gnome-shell-extension-rss-feed/1.0 (+https://github.com/todevelopers/gnome-shell-extension-rss-feed)';
+// no "Mozilla" (Anubis challenges it) and no url or "github" (Akamai drops the connection, e.g. CBC)
+export const USER_AGENT = 'gnome-shell-extension-rss-feed/1.0';
 
 // everything a query may carry unescaped, '%' included so escapes already in the url are not escaped a second time
 const QUERY_RESERVED = "!#$&'()*+,;=:@/?%";

@@ -121,6 +121,14 @@ describe('FeedPoller', () => {
 			expect(agent).not.toContain('Mozilla');
 		});
 
+		it('identifies itself without words that bot filters block', () => {
+			const { poller } = setup();
+			poller.start();
+
+			const agent = requests[0].message.requestHeaders.get_one('User-Agent');
+			expect(agent).not.toMatch(/:\/\/|github|bot|crawler/i);
+		});
+
 		it('escapes the query of the request url', () => {
 			const { poller } = setup({ urls: ['https://a.example/rss?q=a b'] });
 			poller.start();
